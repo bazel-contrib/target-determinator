@@ -108,27 +108,27 @@ func RegisterCommonFlags() *CommonFlags {
 		CacheDirectory:                         StrPtr(),
 		NoCacheResults:                         false,
 	}
-	flag.BoolVar(&commonFlags.Version, "version", false, "Print the version of the tool and exit.")
-	flag.StringVar(commonFlags.WorkingDirectory, "working-directory", ".", "Working directory to query.")
+	flag.BoolVar(&commonFlags.Version, "version", false, "Print the version of the tool, then stop.")
+	flag.StringVar(commonFlags.WorkingDirectory, "working-directory", ".", "Directory to query.")
 	flag.StringVar(commonFlags.BazelPath, "bazel", "bazel",
-		"Bazel binary (basename on $PATH, or absolute or relative path) to run.")
-	flag.Var(commonFlags.BazelStartupOpts, "bazel-startup-opts", "Startup options to pass to Bazel. Options such as '--bazelrc' should use relative paths for files under the repository to avoid issues (TD may check out the repository in a temporary directory).")
-	flag.Var(commonFlags.BazelOpts, "bazel-opts", "Options to pass to Bazel. Assumed to apply to build and cquery. Options should use relative paths for repository files (see --bazel-startup-opts).")
+		"Bazel binary to run. Use a file name on $PATH, or an absolute or relative path.")
+	flag.Var(commonFlags.BazelStartupOpts, "bazel-startup-opts", "Startup options to give to Bazel. For options such as '--bazelrc', use relative paths for files in the repository. This is necessary because TD can check out the repository in a temporary directory.")
+	flag.Var(commonFlags.BazelOpts, "bazel-opts", "Options to give to Bazel. TD gives these options to the build and cquery commands. Use relative paths for files in the repository (see --bazel-startup-opts).")
 	flag.Var(&commonFlags.EnforceCleanRepo, "enforce-clean",
-		fmt.Sprintf("Pass --enforce-clean=%v to fail if the repository is unclean, or --enforce-clean=%v to allow ignored untracked files (the default).",
+		fmt.Sprintf("Use --enforce-clean=%v to fail if the repository is not clean. Use --enforce-clean=%v to allow ignored untracked files (the default). Use --enforce-clean=allow-dirty to allow all changes.",
 			EnforceClean.String(), AllowIgnored.String()))
 	flag.BoolVar(&commonFlags.DeleteCachedWorktree, "delete-cached-worktree", false,
-		"Delete created worktrees after use when created. Keeping them can make subsequent invocations faster.")
+		"Delete the worktrees that TD creates after use. If you keep them, later runs can be faster.")
 	flag.Var(commonFlags.IgnoredFiles, "ignore-file",
-		"Files to ignore for git operations, relative to the working-directory. These files shan't affect the Bazel graph.")
-	flag.StringVar(commonFlags.BeforeQueryErrorBehavior, "before-query-error-behavior", "ignore-and-build-all", "How to behave if the 'before' revision query fails. Accepted values: fatal,ignore-and-build-all")
+		"Files to ignore for git operations. Paths are relative to the working directory. TD does not use changes to these files to find affected targets.")
+	flag.StringVar(commonFlags.BeforeQueryErrorBehavior, "before-query-error-behavior", "ignore-and-build-all", "Action to do if the query of the 'before' revision fails. Accepted values: fatal, ignore-and-build-all.")
 	flag.StringVar(commonFlags.TargetsFlag, "targets", "//...",
 		"Targets to consider. Accepts any valid `bazel query` expression (see https://bazel.build/reference/query).")
-	flag.StringVar(commonFlags.AnalysisCacheClearStrategy, "analysis-cache-clear-strategy", "skip", "Strategy for clearing the analysis cache. Accepted values: skip,shutdown,discard.")
-	flag.BoolVar(&commonFlags.CompareQueriesAroundAnalysisCacheClear, "compare-queries-around-analysis-cache-clear", false, "Whether to check for query result differences before and after analysis cache clears. This is a temporary flag for performing real-world analysis.")
-	flag.BoolVar(&commonFlags.FilterIncompatibleTargets, "filter-incompatible-targets", true, "Whether to filter out incompatible targets from the candidate set of affected targets.")
-	flag.StringVar(commonFlags.CacheDirectory, "cache-dir", defaultCacheDir(), "Cache directory to avoid existing re-computations. Note: home- and system- bazelrc files, environment variables, and host hardware/OS are not included in the results cache key. Use --nocache_results if necessary.")
-	flag.BoolVar(&commonFlags.NoCacheResults, "nocache_results", false, "Disable loading and saving of results to the cache.")
+	flag.StringVar(commonFlags.AnalysisCacheClearStrategy, "analysis-cache-clear-strategy", "skip", "Method to clear the analysis cache. Accepted values: skip, shutdown, discard.")
+	flag.BoolVar(&commonFlags.CompareQueriesAroundAnalysisCacheClear, "compare-queries-around-analysis-cache-clear", false, "Compare the query results from before and after each analysis cache clear. This is a temporary flag for real-world analysis.")
+	flag.BoolVar(&commonFlags.FilterIncompatibleTargets, "filter-incompatible-targets", true, "Remove incompatible targets from the set of affected targets.")
+	flag.StringVar(commonFlags.CacheDirectory, "cache-dir", defaultCacheDir(), "Cache directory. TD uses it to prevent repeated computations. Note: the results cache key does not include the home bazelrc file, the system bazelrc file, environment variables, or the host hardware and OS. If necessary, use --nocache_results.")
+	flag.BoolVar(&commonFlags.NoCacheResults, "nocache_results", false, "Do not load results from the cache. Do not save results to the cache.")
 	return &commonFlags
 }
 
