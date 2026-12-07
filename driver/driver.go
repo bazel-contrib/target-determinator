@@ -47,7 +47,7 @@ func main() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Failed to parse flags: %v\n", err)
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage of %s:\n", os.Args[0])
 		fmt.Fprintf(flag.CommandLine.Output(), "  %s <before-revision>\n", filepath.Base(os.Args[0]))
-		fmt.Fprintf(flag.CommandLine.Output(), "Where <before-revision> may be any commit-like strings - full commit hashes, short commit hashes, tags, branches, etc.\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "Where <before-revision> is any commit revision, for example: a full commit hash, a short commit hash, a tag, or a branch.\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "Optional flags:\n")
 		flag.PrintDefaults()
 		os.Exit(1)
@@ -147,9 +147,9 @@ func isTaggedManual(target *analysis.ConfiguredTarget) bool {
 func parseFlags() (*driverFlags, error) {
 	var flags driverFlags
 	flags.commonFlags = cli.RegisterCommonFlags()
-	flag.StringVar(&flags.manualTestMode, "manual-test-mode", "skip", "How to handle affected tests tagged manual. Possible values: run|skip")
-	flag.StringVar(&flags.targetPatternFile, "target-pattern-file", "", "If defined, stores the list of affected targets in the given file.")
-	flag.BoolVar(&flags.forceUseOfBuildForTests, "force-use-of-build-for-tests", false, "Provide as argument to force bazel subcommand to be \"build\" irrespective of target type. By default, \"build\" or \"test\" is selected based on the target's rule")
+	flag.StringVar(&flags.manualTestMode, "manual-test-mode", "skip", "Action for affected tests that have the manual tag. Accepted values: run, skip.")
+	flag.StringVar(&flags.targetPatternFile, "target-pattern-file", "", "If you set this flag, the driver writes the list of affected targets to this file.")
+	flag.BoolVar(&flags.forceUseOfBuildForTests, "force-use-of-build-for-tests", false, "Use the Bazel \"build\" command for all targets, also tests. By default, the driver uses \"build\" or \"test\", based on the rule of the target.")
 	flag.Parse()
 
 	if flags.manualTestMode != "run" && flags.manualTestMode != "skip" {

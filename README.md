@@ -9,46 +9,47 @@ For simple listing, the `target-determinator` binary is supplied:
 ```
 Usage of bazel-bin/target-determinator/target-determinator_/target-determinator:
   -analysis-cache-clear-strategy string
-        Strategy for clearing the analysis cache. Accepted values: skip,shutdown,discard. (default "skip")
+        Method to clear the analysis cache. Accepted values: skip, shutdown, discard. (default "skip")
   -bazel string
-        Bazel binary (basename on $PATH, or absolute or relative path) to run. (default "bazel")
+        Bazel binary to run. Use a file name on $PATH, or an absolute or relative path. (default "bazel")
   -bazel-opts value
-        Options to pass to Bazel. Assumed to apply to build and cquery. Options should use relative paths for repository
-        files (see --bazel-startup-opts).
+        Options to give to Bazel. TD gives these options to the build and cquery commands. Use relative paths for files
+        in the repository (see --bazel-startup-opts).
   -bazel-startup-opts value
-        Startup options to pass to Bazel. Options such as '--bazelrc' should use relative paths for files under the
-        repository to avoid issues (TD may check out the repository in a temporary directory).
+        Startup options to give to Bazel. For options such as '--bazelrc', use relative paths for files in the
+        repository. This is necessary because TD can check out the repository in a temporary directory.
   -before-query-error-behavior string
-        How to behave if the 'before' revision query fails. Accepted values: fatal,ignore-and-build-all (default
-        "ignore-and-build-all")
+        Action to do if the query of the 'before' revision fails. Accepted values: fatal, ignore-and-build-all.
+        (default "ignore-and-build-all")
   -cache-dir string
-        Cache directory to avoid existing re-computations. Note: home- and system- bazelrc files, environment variables,
-        and host hardware/OS are not included in the results cache key. Use --nocache_results if necessary. (default
-        "/Users/rchossart/.cache/target-determinator")
+        Cache directory. TD uses it to prevent repeated computations. Note: the results cache key does not include the
+        home bazelrc file, the system bazelrc file, environment variables, or the host hardware and OS. If necessary,
+        use --nocache_results. (default "$HOME/.cache/target-determinator")
   -compare-queries-around-analysis-cache-clear
-        Whether to check for query result differences before and after analysis cache clears. This is a temporary flag
-        for performing real-world analysis.
+        Compare the query results from before and after each analysis cache clear. This is a temporary flag for
+        real-world analysis.
   -delete-cached-worktree
-        Delete created worktrees after use when created. Keeping them can make subsequent invocations faster.
+        Delete the worktrees that TD creates after use. If you keep them, later runs can be faster.
   -enforce-clean value
-        Pass --enforce-clean=enforce-clean to fail if the repository is unclean, or --enforce-clean=allow-ignored to
-        allow ignored untracked files (the default). (default allow-ignored)
+        Use --enforce-clean=enforce-clean to fail if the repository is not clean. Use --enforce-clean=allow-ignored to
+        allow ignored untracked files (the default). Use --enforce-clean=allow-dirty to allow all changes. (default
+        allow-ignored)
   -filter-incompatible-targets
-        Whether to filter out incompatible targets from the candidate set of affected targets. (default true)
+        Remove incompatible targets from the set of affected targets. (default true)
   -ignore-file value
-        Files to ignore for git operations, relative to the working-directory. These files shan't affect the Bazel
-        graph.
+        Files to ignore for git operations. Paths are relative to the working directory. TD does not use changes to
+        these files to find affected targets.
   -nocache_results
-        Disable loading and saving of results to the cache.
+        Do not load results from the cache. Do not save results to the cache.
   -targets bazel query
         Targets to consider. Accepts any valid bazel query expression (see https://bazel.build/reference/query).
         (default "//...")
   -verbose
-        Whether to explain (messily) why each target is getting run
+        Explain why TD selects each target. The output is verbose and unformatted.
   -version
-        Print the version of the tool and exit.
+        Print the version of the tool, then stop.
   -working-directory string
-        Working directory to query. (default ".")
+        Directory to query. (default ".")
 ```
 
 This binary lists targets to stdout, one-per-line, which were affected between <before-revision> and the currently checked-out revision.
@@ -60,18 +61,22 @@ This binary lists targets to stdout, one-per-line, which were affected between <
 ```
 Usage of driver:
   driver <before-revision>
-Where <before-revision> may be any commit-like strings - full commit hashes, short commit hashes, tags, branches, etc.
+Where <before-revision> is any commit revision, for example: a full commit hash, a short commit hash, a tag, or a branch.
 Optional flags:
   -bazel string
-    	Bazel binary (basename on $PATH, or absolute or relative path) to run (default "bazel")
+    	Bazel binary to run. Use a file name on $PATH, or an absolute or relative path. (default "bazel")
+  -force-use-of-build-for-tests
+    	Use the Bazel "build" command for all targets, also tests. By default, the driver uses "build" or "test", based on the rule of the target.
   -ignore-file value
-    	Files to ignore for git operations, relative to the working-directory. These files shan't affect the Bazel graph.
+    	Files to ignore for git operations. Paths are relative to the working directory. TD does not use changes to these files to find affected targets.
   -manual-test-mode string
-    	How to handle affected tests tagged manual. Possible values: run|skip (default "skip")
+    	Action for affected tests that have the manual tag. Accepted values: run, skip. (default "skip")
+  -target-pattern-file string
+    	If you set this flag, the driver writes the list of affected targets to this file.
   -targets bazel query
-      Targets to consider. Accepts any valid bazel query expression (see https://bazel.build/reference/query). (default "//...")
+    	Targets to consider. Accepts any valid bazel query expression (see https://bazel.build/reference/query). (default "//...")
   -working-directory string
-    	Working directory to query (default ".")
+    	Directory to query. (default ".")
 ```
 
 ## WalkAffectedTargets API

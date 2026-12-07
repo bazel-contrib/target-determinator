@@ -43,7 +43,7 @@ func main() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Failed to parse flags: %v\n", err)
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage of %s:\n", os.Args[0])
 		fmt.Fprintf(flag.CommandLine.Output(), "  %s <before-revision>\n", filepath.Base(os.Args[0]))
-		fmt.Fprintf(flag.CommandLine.Output(), "Where <before-revision> may be any commit revision - full commit hashes, short commit hashes, tags, branches, etc.\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "Where <before-revision> is any commit revision, for example: a full commit hash, a short commit hash, a tag, or a branch.\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "Optional flags:\n")
 		flag.PrintDefaults()
 		os.Exit(1)
@@ -91,7 +91,7 @@ func main() {
 func parseFlags() (*targetDeterminatorFlags, error) {
 	var flags targetDeterminatorFlags
 	flags.commonFlags = cli.RegisterCommonFlags()
-	flag.BoolVar(&flags.verbose, "verbose", false, "Whether to explain (messily) why each target is getting run")
+	flag.BoolVar(&flags.verbose, "verbose", false, "Explain why TD selects each target. The output is verbose and unformatted.")
 
 	flag.Parse()
 
