@@ -262,7 +262,7 @@ func TestDigestTree(t *testing.T) {
 			// Change the file mode but not the content.
 			// On disk, this file should be 0644 from testdata/HelloWorld/HelloWorld.java
 			if err := os.Chmod(filepath.Join(projectDir, "HelloWorld.java"), 0755); err != nil {
-				t.Fatalf(err.Error())
+				t.Fatal(err)
 			}
 
 			gotHash, err := thc.Hash(labelAndConfiguration)

@@ -437,7 +437,7 @@ func WalkDiffs(before *TargetHashCache, after *TargetHashCache, labelAndConfigur
 //   - Any attribute named `generator_location`, because these point to absolute paths for
 //     built-in `cc_toolchain_suite` targets such as `@local_config_cc//:toolchain`.
 func (thc *TargetHashCache) AttributeForSerialization(rawAttr *build.Attribute) *build.Attribute {
-	normalized := *rawAttr
+	normalized := proto.Clone(rawAttr).(*build.Attribute)
 	normalized.ExplicitlySpecified = nil
 
 	// Redact generator_location, which typically contains absolute paths but has no bearing on the
@@ -450,7 +450,7 @@ func (thc *TargetHashCache) AttributeForSerialization(rawAttr *build.Attribute) 
 		}
 	}
 
-	return thc.normalizer.NormalizeAttribute(&normalized)
+	return thc.normalizer.NormalizeAttribute(normalized)
 }
 
 func equivalentAttributes(left, right *build.Attribute) bool {
@@ -776,7 +776,7 @@ func (hc *fileHashCache) Hash(path string) ([]byte, error) {
 		// - bazel and git don't care if a file is writeable, and the hashing below will fail if the file isn't readable
 		//   anyway.
 		userExecPerm := getUserExecuteBit(info.Mode())
-		if _, err := fmt.Fprintf(hasher, userExecPerm.String()); err != nil {
+		if _, err := fmt.Fprint(hasher, userExecPerm.String()); err != nil {
 			return nil, err
 		}
 
