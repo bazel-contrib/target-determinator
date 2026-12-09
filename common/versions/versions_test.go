@@ -99,6 +99,13 @@ func TestReleaseIsInRange(t *testing.T) {
 			wantResult:         ptr(false),
 			wantExplanation:    "Bazel version 6.5.0 was less than minimum 7.0.0",
 		},
+		"prerelease_with_trailing_hyphen": {
+			bazelReleaseString: "release 8.0.0-rc1-",
+			min:                "7.0.0",
+			max:                "8.0.0-rc1-",
+			wantResult:         ptr(false),
+			wantExplanation:    "Bazel version 8.0.0-rc1- was not less than maximum 8.0.0-rc1-",
+		},
 		"nixpkgs": {
 			bazelReleaseString: "release 9.0.0- (@non-git)",
 			min:                "7.0.0",
