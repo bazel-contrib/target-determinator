@@ -262,7 +262,7 @@ func TestDigestTree(t *testing.T) {
 			// Change the file mode but not the content.
 			// On disk, this file should be 0644 from testdata/HelloWorld/HelloWorld.java
 			if err := os.Chmod(filepath.Join(projectDir, "HelloWorld.java"), 0755); err != nil {
-				t.Fatalf(err.Error())
+				t.Fatal(err)
 			}
 
 			gotHash, err := thc.Hash(labelAndConfiguration)
@@ -405,6 +405,32 @@ func TestSortedAttributesForHashing(t *testing.T) {
 	originalNames := []string{attributes[0].GetName(), attributes[1].GetName(), attributes[2].GetName()}
 	if !reflect.DeepEqual(originalNames, []string{"z_attr", "a_attr", "m_attr"}) {
 		t.Fatalf("sortedAttributesForHashing mutated input: %v", originalNames)
+	}
+}
+
+func TestAttributeForSerializationDoesNotMutateInput(t *testing.T) {
+	thc := NewTargetHashCache(nil, &Normalizer{
+		Mapping: map[string]string{NonCanonicalPackage: CanonicalPackage},
+	}, "release 7.0.0")
+	attr := &build.Attribute{
+		Name:                proto.String("deps"),
+		Type:                build.Attribute_LABEL_LIST.Enum(),
+		ExplicitlySpecified: proto.Bool(true),
+		StringListValue:     []string{NonCanonicalLabel, DummyLabel},
+	}
+
+	got := thc.AttributeForSerialization(attr)
+	if want := []string{CanonicalLabel, DummyLabel}; !reflect.DeepEqual(got.StringListValue, want) {
+		t.Fatalf("normalized labels: got %v want %v", got.StringListValue, want)
+	}
+	if got.ExplicitlySpecified != nil {
+		t.Fatalf("normalized attribute kept explicitly_specified")
+	}
+	if want := []string{NonCanonicalLabel, DummyLabel}; !reflect.DeepEqual(attr.StringListValue, want) {
+		t.Fatalf("AttributeForSerialization mutated input labels: got %v want %v", attr.StringListValue, want)
+	}
+	if !attr.GetExplicitlySpecified() {
+		t.Fatalf("AttributeForSerialization mutated input explicitly_specified")
 	}
 }
 

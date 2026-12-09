@@ -53,7 +53,7 @@ func TestInsert(t *testing.T) {
 		got := s.SortedSlice()
 		want := []string{}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("Before insert: wanted %v got %v")
+			t.Errorf("Before insert: wanted %v got %v", want, got)
 		}
 
 		if s.Contains("cheese") {
@@ -73,7 +73,7 @@ func TestInsert(t *testing.T) {
 		got := s.SortedSlice()
 		want := []string{"cheese"}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("After one insert: wanted %v got %v")
+			t.Errorf("After one insert: wanted %v got %v", want, got)
 		}
 
 		if !s.Contains("cheese") {
@@ -93,7 +93,7 @@ func TestInsert(t *testing.T) {
 		got := s.SortedSlice()
 		want := []string{"cheese"}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("After two inserts: wanted %v got %v")
+			t.Errorf("After two inserts: wanted %v got %v", want, got)
 		}
 
 		if !s.Contains("cheese") {
@@ -113,7 +113,7 @@ func TestInsert(t *testing.T) {
 		got := s.SortedSlice()
 		want := []string{"cheese", "onions"}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("After three inserts: wanted %v got %v")
+			t.Errorf("After three inserts: wanted %v got %v", want, got)
 		}
 
 		if !s.Contains("cheese") {
@@ -133,7 +133,7 @@ func TestInsert(t *testing.T) {
 		got := s.SortedSlice()
 		want := []string{"brie", "cheese", "onions"}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("After four inserts: wanted %v got %v")
+			t.Errorf("After four inserts: wanted %v got %v", want, got)
 		}
 
 		if !s.Contains("cheese") {
