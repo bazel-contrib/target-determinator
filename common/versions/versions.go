@@ -13,7 +13,10 @@ func ReleaseIsInRange(releaseString string, min *version.Version, max *version.V
 		return nil, "Bazel wasn't a released version"
 	}
 
-	bazelVersion, err := version.NewVersion(releaseString[len(releasePrefix):])
+	// Bazel built from source reports "<version> (@<commit>)", and nixpkgs' builds
+	// "<version>- (@non-git)"; only the leading version is compared.
+	versionString, _, _ := strings.Cut(releaseString[len(releasePrefix):], " ")
+	bazelVersion, err := version.NewVersion(strings.TrimSuffix(versionString, "-"))
 	if err != nil {
 		return nil, fmt.Sprintf("Failed to parse Bazel version %q", releaseString)
 	}
