@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -159,6 +160,11 @@ func FullyProcess(context *Context, revBefore LabelledGitRev, revAfter LabelledG
 		} else {
 			if context.BeforeQueryErrorBehavior == "ignore-and-build-all" {
 				log.Printf("A query error occurred querying %s - ignoring the error and treating all matching targets from the '%s' revision as affected. Error querying: %v", revBefore, revAfter.Label, err)
+				// The fallback reports every matching target. Cached results lack the
+				// rule classes and tags needed by the driver to decide what to run.
+				afterContext := *context
+				afterContext.NoCacheResults = true
+				context = &afterContext
 			} else {
 				return nil, nil, fmt.Errorf("error occurred querying %s: %w", revBefore, err)
 			}
@@ -175,7 +181,7 @@ func FullyProcess(context *Context, revBefore LabelledGitRev, revAfter LabelledG
 	return queryInfoBefore, queryInfoAfter, nil
 }
 
-// fullyProcessRevision may return a nil error and a non-nil queryInfo.
+// fullyProcessRevision may return both an error and a non-nil queryInfo.
 // This indicates that evaluating the initial query at this revision failed,
 // but that the user may want to use the results anyway, despite their query results being empty.
 // This may be useful when the "before" commit is broken for query, as it allows for running all
@@ -183,8 +189,10 @@ func FullyProcess(context *Context, revBefore LabelledGitRev, revAfter LabelledG
 func fullyProcessRevision(context *Context, rev LabelledGitRev, targets TargetsList) (queryInfo *QueryResults, err error) {
 	defer func() {
 		innerErr := gitCheckout(context.WorkspacePath, context.OriginalRevision)
-		if innerErr != nil && err == nil {
-			err = fmt.Errorf("failed to check out original commit during cleanup: %v", innerErr)
+		if innerErr != nil {
+			// Never allow a query fallback to proceed on the wrong revision.
+			queryInfo = nil
+			err = errors.Join(err, fmt.Errorf("failed to check out original commit during cleanup: %w", innerErr))
 		}
 	}()
 

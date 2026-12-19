@@ -2,6 +2,7 @@ package pkg
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -144,5 +145,24 @@ func TestInitialCompatibilityQueryError(t *testing.T) {
 		if results == nil || results.QueryError != err || results.BazelRelease != "release 7.2.0" || results.MatchingTargets == nil || len(results.MatchingTargets.Labels()) != 0 || results.TargetHashCache == nil {
 			t.Fatalf("query %d: expected an empty result with query error, got %+v", failOn, results)
 		}
+	}
+}
+
+func TestBeforeQueryFallbackRequiresSuccessfulCheckout(t *testing.T) {
+	cmd := &failingCompatibilityQuery{failOn: 1}
+	ctx := &Context{
+		// The mock can query without a workspace, but restoring the checkout must fail.
+		WorkspacePath:              filepath.Join(t.TempDir(), "missing"),
+		BazelCmd:                   cmd,
+		AnalysisCacheClearStrategy: "skip",
+		BeforeQueryErrorBehavior:   "ignore-and-build-all",
+		FilterIncompatibleTargets:  true,
+	}
+	_, _, err := FullyProcess(ctx, LabelledGitRev{Label: "before"}, LabelledGitRev{Label: "after"}, TargetsList{targets: "//:bar"})
+	if err == nil || !strings.Contains(err.Error(), "no such target //:bar") || !strings.Contains(err.Error(), "failed to check out original commit") {
+		t.Fatalf("expected both query and checkout errors, got %v", err)
+	}
+	if cmd.calls != 1 {
+		t.Fatalf("expected no after query after checkout failed, got %d cqueries", cmd.calls)
 	}
 }
