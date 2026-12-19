@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -159,6 +160,11 @@ func FullyProcess(context *Context, revBefore LabelledGitRev, revAfter LabelledG
 		} else {
 			if context.BeforeQueryErrorBehavior == "ignore-and-build-all" {
 				log.Printf("A query error occurred querying %s - ignoring the error and treating all matching targets from the '%s' revision as affected. Error querying: %v", revBefore, revAfter.Label, err)
+				// The fallback reports every matching target. Cached results lack the
+				// rule classes and tags needed by the driver to decide what to run.
+				afterContext := *context
+				afterContext.NoCacheResults = true
+				context = &afterContext
 			} else {
 				return nil, nil, fmt.Errorf("error occurred querying %s: %w", revBefore, err)
 			}
@@ -175,7 +181,7 @@ func FullyProcess(context *Context, revBefore LabelledGitRev, revAfter LabelledG
 	return queryInfoBefore, queryInfoAfter, nil
 }
 
-// fullyProcessRevision may return a nil error and a non-nil queryInfo.
+// fullyProcessRevision may return both an error and a non-nil queryInfo.
 // This indicates that evaluating the initial query at this revision failed,
 // but that the user may want to use the results anyway, despite their query results being empty.
 // This may be useful when the "before" commit is broken for query, as it allows for running all
@@ -183,8 +189,10 @@ func FullyProcess(context *Context, revBefore LabelledGitRev, revAfter LabelledG
 func fullyProcessRevision(context *Context, rev LabelledGitRev, targets TargetsList) (queryInfo *QueryResults, err error) {
 	defer func() {
 		innerErr := gitCheckout(context.WorkspacePath, context.OriginalRevision)
-		if innerErr != nil && err == nil {
-			err = fmt.Errorf("failed to check out original commit during cleanup: %v", innerErr)
+		if innerErr != nil {
+			// Never allow a query fallback to proceed on the wrong revision.
+			queryInfo = nil
+			err = errors.Join(err, fmt.Errorf("failed to check out original commit during cleanup: %w", innerErr))
 		}
 	}()
 
@@ -438,6 +446,7 @@ func gitStatus(workingDirectory string) ([]GitFileStatus, error) {
 //   - upon checking out the new revision, the worktree is unclean. This can happen when a submodule
 //     was moved or removed between the current and target commit, or when the contents of the
 //     .gitignore file changes.
+//   - the target revision would initialize a submodule in the original worktree.
 //
 // When a worktree is created, the repository present in workingDirectory may or may not have
 // the rev revision checked out.
@@ -476,8 +485,21 @@ func gitSafeCheckout(context *Context, rev LabelledGitRev, ignoredFiles []common
 			useGitWorktree = true
 		}
 	}
+	// Initializing submodules in place would leave files from the before
+	// revision in the original workspace after restoring the parent checkout.
+	isolateSubmodules := false
+	if !useGitWorktree {
+		isolateSubmodules, err = hasUninitializedSubmodules(context.WorkspacePath)
+		if err != nil {
+			return "", fmt.Errorf("failed to check submodule status: %w", err)
+		}
+		if isolateSubmodules && context.CacheDirectory == "" {
+			return "", fmt.Errorf("a cache directory is required to isolate uninitialized submodules")
+		}
+	}
+
 	newRepositoryPath := ""
-	if useGitWorktree {
+	if useGitWorktree || isolateSubmodules {
 		newRepositoryPath, err = gitReuseOrCreateWorktree(context, rev)
 		if err != nil {
 			return "", fmt.Errorf("failed to create or reuse worktree: %w", err)
@@ -490,7 +512,40 @@ func gitSafeCheckout(context *Context, rev LabelledGitRev, ignoredFiles []common
 	if output, err := gitCmd.CombinedOutput(); err != nil {
 		return newRepositoryPath, fmt.Errorf("failed to update submodules during checkout %s: %w. Output: %v", rev, err, string(output))
 	}
+	if isolateSubmodules {
+		// A reused worktree can retain a previous submodule directory after a
+		// move. Refuse to query stale files, including ignored leftovers.
+		status, err := runToLines(context.WorkspacePath, "git", "status", "--porcelain", "--ignore-submodules=none", "--untracked-files=normal", "--ignored")
+		if err != nil {
+			return newRepositoryPath, fmt.Errorf("failed to check isolated worktree: %w", err)
+		}
+		for _, entry := range status {
+			// Bazel leaves ignored convenience links such as bazel-bin at the root.
+			if name, ignored := strings.CutPrefix(entry, "!! "); ignored && strings.HasPrefix(name, "bazel-") && !strings.Contains(name, "/") {
+				if info, err := os.Lstat(path2.Join(newRepositoryPath, name)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+					continue
+				}
+			}
+			return newRepositoryPath, fmt.Errorf("isolated worktree is not clean after initializing submodules")
+		}
+	}
 	return newRepositoryPath, nil
+}
+
+func hasUninitializedSubmodules(dir string) (bool, error) {
+	if _, err := os.Stat(path2.Join(dir, ".gitmodules")); os.IsNotExist(err) {
+		return false, nil
+	}
+	status, err := runToLines(dir, "git", "submodule", "status", "--recursive")
+	if err != nil {
+		return false, err
+	}
+	for _, line := range status {
+		if strings.HasPrefix(line, "-") {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func gitCheckout(workingDirectory string, rev LabelledGitRev) error {
@@ -771,6 +826,18 @@ func doQueryDeps(context *Context, targets TargetsList) (*QueryResults, error) {
 
 	normalizer := Normalizer{repoMapping}
 
+	// FullyProcess can use an empty result to recover from a failed initial
+	// query on the before revision. On some Bazel versions the compatibility
+	// check runs before the dependency query and can fail on the same missing target.
+	initialQueryFailure := func(err error) (*QueryResults, error) {
+		return &QueryResults{
+			MatchingTargets: &MatchingTargets{},
+			TargetHashCache: NewTargetHashCache(nil, &normalizer, bazelRelease),
+			BazelRelease:    bazelRelease,
+			QueryError:      err,
+		}, err
+	}
+
 	// Work around https://github.com/bazelbuild/bazel/issues/21010
 	var incompatibleTargetsToFilter map[label.Label]bool
 	hasIncompatibleTargetsBug, explanation := versions.ReleaseIsInRange(bazelRelease, version.Must(version.NewVersion("7.0.0-pre.20230628.2")), version.Must(version.NewVersion("7.4.0")))
@@ -780,7 +847,11 @@ func doQueryDeps(context *Context, targets TargetsList) (*QueryResults, error) {
 		}
 		incompatibleTargetsToFilter, err = findCompatibleTargets(context, targets.String(), false, &normalizer, bazelRelease)
 		if err != nil {
-			return nil, fmt.Errorf("failed to find incompatible targets: %w", err)
+			queryErr := fmt.Errorf("failed to find incompatible targets: %w", err)
+			if _, ok := err.(*compatibilityQueryError); ok {
+				return initialQueryFailure(queryErr)
+			}
+			return nil, queryErr
 		}
 	} else if hasIncompatibleTargetsBug == nil {
 		log.Printf("Couldn't detect whether current bazel version (%s) suffers from https://github.com/bazelbuild/bazel/issues/21010: %s - assuming it does not", bazelRelease, explanation)
@@ -792,17 +863,7 @@ func doQueryDeps(context *Context, targets TargetsList) (*QueryResults, error) {
 	}
 	transitiveResult, err := runToCqueryResult(context, depsPattern, true, bazelRelease)
 	if err != nil {
-		retErr := fmt.Errorf("failed to cquery %v: %w", depsPattern, err)
-		return &QueryResults{
-			MatchingTargets: &MatchingTargets{
-				labels:                 nil,
-				labelsToConfigurations: nil,
-			},
-			TransitiveConfiguredTargets: nil,
-			TargetHashCache:             NewTargetHashCache(nil, &normalizer, bazelRelease),
-			BazelRelease:                bazelRelease,
-			QueryError:                  retErr,
-		}, retErr
+		return initialQueryFailure(fmt.Errorf("failed to cquery %v: %w", depsPattern, err))
 	}
 
 	transitiveConfiguredTargets, err := ParseCqueryResult(transitiveResult, &normalizer)
@@ -930,6 +991,11 @@ func runToCqueryResult(context *Context, pattern string, includeTransitions bool
 	}
 }
 
+// Distinguish a failed cquery from malformed output of a successful one.
+type compatibilityQueryError struct{ error }
+
+func (e *compatibilityQueryError) Unwrap() error { return e.error }
+
 func findCompatibleTargets(context *Context, pattern string, compatibility bool, n *Normalizer, bazelRelease string) (map[label.Label]bool, error) {
 	log.Printf("Finding compatible targets under %s", pattern)
 	compatibleTargets := make(map[label.Label]bool)
@@ -954,7 +1020,7 @@ func findCompatibleTargets(context *Context, pattern string, compatibility bool,
 			"--starlark:expr=target.label"+queryFilter,
 		)
 		if returnVal != 0 || err != nil {
-			return nil, fmt.Errorf("failed to run compatibility-filtering cquery on %s: %w. Stderr:\n%v", pattern, err, stderr.String())
+			return nil, &compatibilityQueryError{fmt.Errorf("failed to run compatibility-filtering cquery on %s: %w. Stderr:\n%v", pattern, err, stderr.String())}
 		}
 		if err := addCompatibleTargetsLines(&stdout, compatibleTargets, n); err != nil {
 			return nil, err
@@ -974,7 +1040,7 @@ func findCompatibleTargets(context *Context, pattern string, compatibility bool,
 			"--starlark:expr=repr(target).split(\" \")[2]"+queryFilter,
 		)
 		if returnVal != 0 || err != nil {
-			return nil, fmt.Errorf("failed to run alias compatibility-filtering cquery on %s: %w. Stderr:\n%v", pattern, err, stderr.String())
+			return nil, &compatibilityQueryError{fmt.Errorf("failed to run alias compatibility-filtering cquery on %s: %w. Stderr:\n%v", pattern, err, stderr.String())}
 		}
 		if err := addCompatibleTargetsLines(&stdout, compatibleTargets, n); err != nil {
 			return nil, err
