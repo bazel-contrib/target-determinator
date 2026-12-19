@@ -1,6 +1,8 @@
 package pkg
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/bazel-contrib/target-determinator/common"
@@ -95,6 +97,52 @@ func Test_ParseCanonicalLabel(t *testing.T) {
 		_, err := n.ParseCanonicalLabel(tt)
 		if err != nil {
 			t.Errorf("ParseCanonicalLabel() with (label=%s) produces error %s", tt, err)
+		}
+	}
+}
+
+type failingCompatibilityQuery struct {
+	DefaultBazelCmd
+	failOn int
+	calls  int
+}
+
+func (cmd *failingCompatibilityQuery) Execute(config BazelCmdConfig, _ []string, command string, args ...string) (int, error) {
+	if command == "info" && len(args) == 1 {
+		switch args[0] {
+		case "release":
+			fmt.Fprintln(config.Stdout, "release 7.2.0")
+			return 0, nil
+		case "starlark-semantics":
+			fmt.Fprintln(config.Stdout, "enable_bzlmod=false")
+			return 0, nil
+		}
+	}
+	return 1, fmt.Errorf("unexpected command %s %v", command, args)
+}
+
+func (cmd *failingCompatibilityQuery) Cquery(_ string, _ BazelCmdConfig, _ []string, _ ...string) (int, error) {
+	cmd.calls++
+	if cmd.calls == cmd.failOn {
+		return 1, fmt.Errorf("no such target //:bar")
+	}
+	return 0, nil
+}
+
+func TestInitialCompatibilityQueryError(t *testing.T) {
+	targets, err := ParseTargetsList("set(//:foo //:bar)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Bazel 7.2 queries non-alias and alias targets separately before querying dependencies.
+	for _, failOn := range []int{1, 2} {
+		cmd := &failingCompatibilityQuery{failOn: failOn}
+		results, err := doQueryDeps(&Context{BazelCmd: cmd, FilterIncompatibleTargets: true}, targets)
+		if err == nil || !strings.Contains(err.Error(), "no such target //:bar") {
+			t.Fatalf("query %d: unexpected error: %v", failOn, err)
+		}
+		if results == nil || results.QueryError != err || results.BazelRelease != "release 7.2.0" || results.MatchingTargets == nil || len(results.MatchingTargets.Labels()) != 0 || results.TargetHashCache == nil {
+			t.Fatalf("query %d: expected an empty result with query error, got %+v", failOn, results)
 		}
 	}
 }

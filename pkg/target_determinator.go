@@ -771,6 +771,18 @@ func doQueryDeps(context *Context, targets TargetsList) (*QueryResults, error) {
 
 	normalizer := Normalizer{repoMapping}
 
+	// FullyProcess can use an empty result to recover from a failed initial
+	// query on the before revision. On some Bazel versions the compatibility
+	// check runs before the dependency query and can fail on the same missing target.
+	initialQueryFailure := func(err error) (*QueryResults, error) {
+		return &QueryResults{
+			MatchingTargets: &MatchingTargets{},
+			TargetHashCache: NewTargetHashCache(nil, &normalizer, bazelRelease),
+			BazelRelease:    bazelRelease,
+			QueryError:      err,
+		}, err
+	}
+
 	// Work around https://github.com/bazelbuild/bazel/issues/21010
 	var incompatibleTargetsToFilter map[label.Label]bool
 	hasIncompatibleTargetsBug, explanation := versions.ReleaseIsInRange(bazelRelease, version.Must(version.NewVersion("7.0.0-pre.20230628.2")), version.Must(version.NewVersion("7.4.0")))
@@ -780,7 +792,11 @@ func doQueryDeps(context *Context, targets TargetsList) (*QueryResults, error) {
 		}
 		incompatibleTargetsToFilter, err = findCompatibleTargets(context, targets.String(), false, &normalizer, bazelRelease)
 		if err != nil {
-			return nil, fmt.Errorf("failed to find incompatible targets: %w", err)
+			queryErr := fmt.Errorf("failed to find incompatible targets: %w", err)
+			if _, ok := err.(*compatibilityQueryError); ok {
+				return initialQueryFailure(queryErr)
+			}
+			return nil, queryErr
 		}
 	} else if hasIncompatibleTargetsBug == nil {
 		log.Printf("Couldn't detect whether current bazel version (%s) suffers from https://github.com/bazelbuild/bazel/issues/21010: %s - assuming it does not", bazelRelease, explanation)
@@ -792,17 +808,7 @@ func doQueryDeps(context *Context, targets TargetsList) (*QueryResults, error) {
 	}
 	transitiveResult, err := runToCqueryResult(context, depsPattern, true, bazelRelease)
 	if err != nil {
-		retErr := fmt.Errorf("failed to cquery %v: %w", depsPattern, err)
-		return &QueryResults{
-			MatchingTargets: &MatchingTargets{
-				labels:                 nil,
-				labelsToConfigurations: nil,
-			},
-			TransitiveConfiguredTargets: nil,
-			TargetHashCache:             NewTargetHashCache(nil, &normalizer, bazelRelease),
-			BazelRelease:                bazelRelease,
-			QueryError:                  retErr,
-		}, retErr
+		return initialQueryFailure(fmt.Errorf("failed to cquery %v: %w", depsPattern, err))
 	}
 
 	transitiveConfiguredTargets, err := ParseCqueryResult(transitiveResult, &normalizer)
@@ -930,6 +936,11 @@ func runToCqueryResult(context *Context, pattern string, includeTransitions bool
 	}
 }
 
+// Distinguish a failed cquery from malformed output of a successful one.
+type compatibilityQueryError struct{ error }
+
+func (e *compatibilityQueryError) Unwrap() error { return e.error }
+
 func findCompatibleTargets(context *Context, pattern string, compatibility bool, n *Normalizer, bazelRelease string) (map[label.Label]bool, error) {
 	log.Printf("Finding compatible targets under %s", pattern)
 	compatibleTargets := make(map[label.Label]bool)
@@ -954,7 +965,7 @@ func findCompatibleTargets(context *Context, pattern string, compatibility bool,
 			"--starlark:expr=target.label"+queryFilter,
 		)
 		if returnVal != 0 || err != nil {
-			return nil, fmt.Errorf("failed to run compatibility-filtering cquery on %s: %w. Stderr:\n%v", pattern, err, stderr.String())
+			return nil, &compatibilityQueryError{fmt.Errorf("failed to run compatibility-filtering cquery on %s: %w. Stderr:\n%v", pattern, err, stderr.String())}
 		}
 		if err := addCompatibleTargetsLines(&stdout, compatibleTargets, n); err != nil {
 			return nil, err
@@ -974,7 +985,7 @@ func findCompatibleTargets(context *Context, pattern string, compatibility bool,
 			"--starlark:expr=repr(target).split(\" \")[2]"+queryFilter,
 		)
 		if returnVal != 0 || err != nil {
-			return nil, fmt.Errorf("failed to run alias compatibility-filtering cquery on %s: %w. Stderr:\n%v", pattern, err, stderr.String())
+			return nil, &compatibilityQueryError{fmt.Errorf("failed to run alias compatibility-filtering cquery on %s: %w. Stderr:\n%v", pattern, err, stderr.String())}
 		}
 		if err := addCompatibleTargetsLines(&stdout, compatibleTargets, n); err != nil {
 			return nil, err
