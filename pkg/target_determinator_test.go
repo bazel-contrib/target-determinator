@@ -2,6 +2,8 @@ package pkg
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -164,5 +166,79 @@ func TestBeforeQueryFallbackRequiresSuccessfulCheckout(t *testing.T) {
 	}
 	if cmd.calls != 1 {
 		t.Fatalf("expected no after query after checkout failed, got %d cqueries", cmd.calls)
+	}
+}
+
+func TestBeforeQueryLeavesUninitializedSubmoduleUntouched(t *testing.T) {
+	// Both repositories are local and only the file transport is needed.
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
+		cmd.Dir = dir
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, output)
+		}
+		return strings.TrimSpace(string(output))
+	}
+
+	root, dep := t.TempDir(), t.TempDir()
+	git(dep, "init", "-q")
+	git(root, "init", "-q")
+	git(root, "config", "-f", ".gitmodules", "submodule.dep.path", "dep")
+	git(root, "config", "-f", ".gitmodules", "submodule.dep.url", dep)
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("bazel-*\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git(root, "add", ".gitmodules", ".gitignore")
+	if err := os.Mkdir(filepath.Join(root, "dep"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"before", "after"} {
+		git(dep, "commit", "--allow-empty", "-qm", state)
+		git(root, "update-index", "--add", "--cacheinfo", "160000", git(dep, "rev-parse", "HEAD"), "dep")
+		git(root, "commit", "-qm", state)
+	}
+
+	before, err := NewLabelledGitRev(root, "HEAD^", "before")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := &Context{WorkspacePath: root, CacheDirectory: t.TempDir(), EnforceCleanRepo: true}
+	worktree, err := gitSafeCheckout(ctx, before, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worktree == "" {
+		t.Fatal("expected to initialize the submodule in a separate worktree")
+	}
+	if got, want := git(filepath.Join(worktree, "dep"), "rev-parse", "HEAD"), git(root, "rev-parse", before.GitRevision.Sha+":dep"); got != want {
+		t.Fatalf("before submodule at %s, want %s", got, want)
+	}
+	if entries, err := os.ReadDir(filepath.Join(root, "dep")); err != nil || len(entries) != 0 {
+		t.Fatalf("original submodule should remain empty, got %v, %v", entries, err)
+	}
+
+	// Reuse must tolerate Bazel's ignored output links, but never query
+	// a tree containing a stale directory from another revision.
+	if err := os.Symlink(t.TempDir(), filepath.Join(worktree, "bazel-bin")); err != nil {
+		t.Fatal(err)
+	}
+	ctx.WorkspacePath = root
+	if _, err := gitSafeCheckout(ctx, before, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(worktree, "bazel-old"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "bazel-old", "value"), []byte("stale"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx.WorkspacePath = root
+	if _, err := gitSafeCheckout(ctx, before, nil); err == nil {
+		t.Fatal("expected stale worktree to be rejected")
 	}
 }

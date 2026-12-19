@@ -446,6 +446,7 @@ func gitStatus(workingDirectory string) ([]GitFileStatus, error) {
 //   - upon checking out the new revision, the worktree is unclean. This can happen when a submodule
 //     was moved or removed between the current and target commit, or when the contents of the
 //     .gitignore file changes.
+//   - the target revision would initialize a submodule in the original worktree.
 //
 // When a worktree is created, the repository present in workingDirectory may or may not have
 // the rev revision checked out.
@@ -484,8 +485,21 @@ func gitSafeCheckout(context *Context, rev LabelledGitRev, ignoredFiles []common
 			useGitWorktree = true
 		}
 	}
+	// Initializing submodules in place would leave files from the before
+	// revision in the original workspace after restoring the parent checkout.
+	isolateSubmodules := false
+	if !useGitWorktree {
+		isolateSubmodules, err = hasUninitializedSubmodules(context.WorkspacePath)
+		if err != nil {
+			return "", fmt.Errorf("failed to check submodule status: %w", err)
+		}
+		if isolateSubmodules && context.CacheDirectory == "" {
+			return "", fmt.Errorf("a cache directory is required to isolate uninitialized submodules")
+		}
+	}
+
 	newRepositoryPath := ""
-	if useGitWorktree {
+	if useGitWorktree || isolateSubmodules {
 		newRepositoryPath, err = gitReuseOrCreateWorktree(context, rev)
 		if err != nil {
 			return "", fmt.Errorf("failed to create or reuse worktree: %w", err)
@@ -498,7 +512,40 @@ func gitSafeCheckout(context *Context, rev LabelledGitRev, ignoredFiles []common
 	if output, err := gitCmd.CombinedOutput(); err != nil {
 		return newRepositoryPath, fmt.Errorf("failed to update submodules during checkout %s: %w. Output: %v", rev, err, string(output))
 	}
+	if isolateSubmodules {
+		// A reused worktree can retain a previous submodule directory after a
+		// move. Refuse to query stale files, including ignored leftovers.
+		status, err := runToLines(context.WorkspacePath, "git", "status", "--porcelain", "--ignore-submodules=none", "--untracked-files=normal", "--ignored")
+		if err != nil {
+			return newRepositoryPath, fmt.Errorf("failed to check isolated worktree: %w", err)
+		}
+		for _, entry := range status {
+			// Bazel leaves ignored convenience links such as bazel-bin at the root.
+			if name, ignored := strings.CutPrefix(entry, "!! "); ignored && strings.HasPrefix(name, "bazel-") && !strings.Contains(name, "/") {
+				if info, err := os.Lstat(path2.Join(newRepositoryPath, name)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+					continue
+				}
+			}
+			return newRepositoryPath, fmt.Errorf("isolated worktree is not clean after initializing submodules")
+		}
+	}
 	return newRepositoryPath, nil
+}
+
+func hasUninitializedSubmodules(dir string) (bool, error) {
+	if _, err := os.Stat(path2.Join(dir, ".gitmodules")); os.IsNotExist(err) {
+		return false, nil
+	}
+	status, err := runToLines(dir, "git", "submodule", "status", "--recursive")
+	if err != nil {
+		return false, err
+	}
+	for _, line := range status {
+		if strings.HasPrefix(line, "-") {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func gitCheckout(workingDirectory string, rev LabelledGitRev) error {
