@@ -319,7 +319,7 @@ func LoadIncompleteMetadata(context *Context, rev LabelledGitRev, targets Target
 	}
 
 	if context.CompareQueriesAroundAnalysisCacheClear {
-		if !reflect.DeepEqual(queryInfoBeforeClear.MatchingTargets, queryInfo.MatchingTargets) {
+		if !queryInfoBeforeClear.MatchingTargets.hasSameContents(queryInfo.MatchingTargets) {
 			return nil, cleanupFunc, fmt.Errorf("inconsistent cquery results before and after analysis cache clear: MatchingTargets")
 		}
 		if !reflect.DeepEqual(queryInfoBeforeClear.TransitiveConfiguredTargets, queryInfo.TransitiveConfiguredTargets) {
@@ -1021,6 +1021,20 @@ func (mt *MatchingTargets) ContainsLabelAndConfiguration(label label.Label, conf
 		return false
 	}
 	return configurations.Contains(configuration)
+}
+
+// hasSameContents exists because SortedSets hold a comparison function, which reflect.DeepEqual never considers equal.
+func (mt *MatchingTargets) hasSameContents(other *MatchingTargets) bool {
+	labels := mt.Labels()
+	if !reflect.DeepEqual(labels, other.Labels()) {
+		return false
+	}
+	for _, l := range labels {
+		if !reflect.DeepEqual(mt.ConfigurationsFor(l), other.ConfigurationsFor(l)) {
+			return false
+		}
+	}
+	return true
 }
 
 func runToLines(workingDirectory string, arg0 string, args ...string) ([]string, error) {
