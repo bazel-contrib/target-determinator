@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/bazel-contrib/target-determinator/common"
+	ss "github.com/bazel-contrib/target-determinator/common/sorted_set"
+	"github.com/bazelbuild/bazel-gazelle/label"
 )
 
 func Test_stringSliceContainsStartingWith(t *testing.T) {
@@ -96,5 +98,39 @@ func Test_ParseCanonicalLabel(t *testing.T) {
 		if err != nil {
 			t.Errorf("ParseCanonicalLabel() with (label=%s) produces error %s", tt, err)
 		}
+	}
+}
+
+func Test_MatchingTargetsHasSameContents(t *testing.T) {
+	matchingTargets := func(configuration string, names ...string) *MatchingTargets {
+		var labels []label.Label
+		labelsToConfigurations := make(map[label.Label]*ss.SortedSet[Configuration])
+		for _, name := range names {
+			l := label.New("", "pkg", name)
+			labels = append(labels, l)
+			labelsToConfigurations[l] = ss.NewSortedSetFn([]Configuration{NormalizeConfiguration(configuration)}, ConfigurationLess)
+		}
+		return &MatchingTargets{
+			labels:                 ss.NewSortedSetFn(labels, CompareLabels),
+			labelsToConfigurations: labelsToConfigurations,
+		}
+	}
+
+	base := matchingTargets("config1", "a")
+	for _, tt := range []struct {
+		name  string
+		other *MatchingTargets
+		want  bool
+	}{
+		{"same", matchingTargets("config1", "a"), true},
+		{"differentLabel", matchingTargets("config1", "b"), false},
+		{"additionalLabel", matchingTargets("config1", "a", "b"), false},
+		{"differentConfiguration", matchingTargets("config2", "a"), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := base.hasSameContents(tt.other); got != tt.want {
+				t.Errorf("hasSameContents() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
